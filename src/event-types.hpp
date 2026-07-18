@@ -1,0 +1,79 @@
+#ifndef EVENT_TYPES_H
+#define EVENT_TYPES_H
+
+#include <stdint.h>
+
+#include <vector>
+
+#include "attitude-utils.hpp"
+#include "decimal.hpp"
+
+namespace lost {
+
+/**
+ * A single event from a neuromorphic (event) camera.
+ * Timestamps are integer microseconds, matching what event-camera hardware produces. Using an
+ * integer type (rather than #decimal) keeps microsecond precision at any absolute time, even when
+ * built in float mode.
+ * @note Polarity is not stored: the tracking pipeline treats ON and OFF events identically.
+ */
+struct Event {
+    Event() = default;
+    Event(int64_t timestampUs, uint16_t x, uint16_t y)
+        : timestampUs(timestampUs), x(x), y(y) { }
+
+    /// Event timestamp in microseconds.
+    int64_t timestampUs;
+    /// Pixel column of the event.
+    uint16_t x;
+    /// Pixel row of the event.
+    uint16_t y;
+};
+
+/// A time-ordered sequence of events.
+typedef std::vector<Event> EventStream;
+
+/// An attitude sample at a specific time. Used for ground truth, the tracker trace, and smoother output.
+struct TimedAttitude {
+    TimedAttitude() = default;
+    TimedAttitude(int64_t timestampUs, const Quaternion &attitude)
+        : timestampUs(timestampUs), attitude(attitude) { }
+
+    /// Sample timestamp in microseconds (same epoch as Event::timestampUs).
+    int64_t timestampUs;
+    /// Attitude of the camera at ::timestampUs.
+    Quaternion attitude;
+};
+
+/**
+ * An event that passed the tracker's association and residual gates, together with the catalog
+ * star it was associated to. These are the measurements the smoother refits.
+ */
+struct AcceptedEvent {
+    AcceptedEvent() = default;
+    AcceptedEvent(int64_t timestampUs, const Vec2 &position, const Vec3 &catalogSpatial, decimal magnitude)
+        : timestampUs(timestampUs), position(position), catalogSpatial(catalogSpatial), magnitude(magnitude) { }
+
+    /// Event timestamp in microseconds.
+    int64_t timestampUs;
+    /// Raw event position on the sensor, in pixels.
+    Vec2 position;
+    /// Unit vector to the associated catalog star, in the celestial frame.
+    Vec3 catalogSpatial;
+    /// Visual magnitude of the associated star.
+    decimal magnitude;
+};
+
+/// Convert a timestamp in microseconds to seconds.
+constexpr decimal TimestampUsToS(int64_t timestampUs) {
+    return timestampUs / DECIMAL(1e6);
+}
+
+/// Convert a duration in seconds to microseconds, rounding to the nearest microsecond.
+constexpr int64_t SToTimestampUs(decimal seconds) {
+    return (int64_t)(seconds * DECIMAL(1e6) + (seconds >= DECIMAL(0.0) ? DECIMAL(0.5) : DECIMAL(-0.5)));
+}
+
+}  // namespace lost
+
+#endif  // EVENT_TYPES_H
