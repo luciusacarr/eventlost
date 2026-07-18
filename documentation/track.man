@@ -1,0 +1,24 @@
+.TH TRACK 3 "17 July 2026"
+
+.SH NAME
+track - track attitude through time from an event-camera star field recording
+
+.SH SYNOPSIS
+\fBeventlost track\fP \fB--events\fP \fIevents-file\fP [\fIOPTION\fP]...
+
+.SH DESCRIPTION
+\fBeventlost track\fP runs the event-based star tracking pipeline: an initial
+attitude is acquired from a short accumulation window (lost-in-space), then a
+per-event multiplicative extended Kalman filter tracks the attitude, with
+optional continuous-time smoothing and automatic re-acquisition on tracking
+loss.
+.PP
+The full option reference will be documented as the pipeline stages land; run
+with no arguments for a usage summary.
+
+.SH OPTIONS
+.IP "\fB--events\fP \fIfile\fP"
+Path to the event recording (EBIN format, or the legacy headerless dump).
+Required.
+.IP "\fB--help\fP"
+Print this help text.

@@ -1,0 +1,21 @@
+.TH DATABASE 3 "17 July 2026"
+
+.SH NAME
+database - generate the star-pattern database used for plate solving
+
+.SH SYNOPSIS
+\fBeventlost database\fP [\fIOPTION\fP]... \fB--output\fP \fIoutput-file\fP
+
+.SH DESCRIPTION
+\fBeventlost database\fP builds the pair-distance k-vector database used by the
+lost-in-space and re-acquisition plate solver, serialized in the same
+multi-database format as UWCubeSat/lost.
+.PP
+The full option reference will be documented as the database subcommand lands;
+run with no arguments for a usage summary.
+
+.SH OPTIONS
+.IP "\fB--output\fP \fIfile\fP"
+Where to write the serialized database. Use \fB-\fP for standard output.
+.IP "\fB--help\fP"
+Print this help text.

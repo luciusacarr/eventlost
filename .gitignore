@@ -1,0 +1,27 @@
+*~
+*\#*
+
+*.o
+*.d
+*.dat
+*.bin
+*.ebin
+
+/.gdb_history
+
+/documentation/man-*.h
+/documentation/*.txt
+
+/eventlost
+/eventlost-test
+
+/vendor/eigen3
+
+# Generated Documentation
+/documentation/doxygen
+
+# Catalog is downloaded, not committed
+/tycho2-color-catalog.tsv
+
+# macOS
+.DS_Store
