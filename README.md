@@ -43,9 +43,23 @@ The following files are imported from
 [UWCubeSat/lost](https://github.com/UWCubeSat/lost) at commit `2d94a69f`, with
 changes noted per file in their header comments:
 
-| File | Origin |
+| File | Notes |
 |---|---|
-| (to be filled in as files are imported) | |
+| `src/decimal.hpp` | unmodified |
+| `src/serialize-helpers.hpp` | unmodified |
+| `src/attitude-utils.{cpp,hpp}` | unmodified |
+| `src/camera.{cpp,hpp}` | unmodified (clean upstream, without local event-fork additions) |
+| `src/star-utils.{cpp,hpp}` | unmodified |
+| `src/centroiders.{cpp,hpp}` | unmodified (imported because `star-id.hpp` includes it) |
+| `src/star-id.{cpp,hpp}`, `src/star-id-private.hpp` | three `// NOLINT` annotations for cpplint 2.0 |
+| `src/databases.{cpp,hpp}` | unmodified |
+| `src/attitude-estimators.{cpp,hpp}` | unmodified (Eigen 3 dependency lives here) |
+| `src/database-options.hpp` | unmodified |
+| `test/geometry.cpp`, `test/serialize.cpp`, `test/fixtures.{cpp,hpp}`, `test/utils.{cpp,hpp}` | unmodified |
+
+Each imported file carries a provenance notice in its header comment. LOST's
+`test/kvector.cpp` and `test/catalog.cpp` depend on LOST's `io.hpp` and will be
+adapted when the catalog/database subcommand lands.
 
 Upstream LOST has no top-level LICENSE file; its Makefile carries an MIT
 license header (Copyright (c) 2020 Mark Polyakov, Karen Haining, Muki Kiboigo).
