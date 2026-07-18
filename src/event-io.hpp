@@ -63,6 +63,9 @@ public:
  * On-disk types are fixed (double/int64) regardless of the decimal mode of the build, so files are
  * portable between float and double builds.
  *
+ * EBIN files contain ON-polarity events only (see the Event polarity note in event-types.hpp);
+ * whatever produces an EBIN file is responsible for the polarity filter.
+ *
  * For compatibility, this class also reads the legacy headerless dump format produced by the
  * research repo's tracker/dump_track.py (sniffed by the absence of the magic value): doubles
  * focal,cx,cy; int32 numEvents,numGt; double q0[4]; double omega0[3]; double startT; numGt *

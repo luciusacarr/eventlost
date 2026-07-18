@@ -15,7 +15,12 @@ namespace lost {
  * Timestamps are integer microseconds, matching what event-camera hardware produces. Using an
  * integer type (rather than #decimal) keeps microsecond precision at any absolute time, even when
  * built in float mode.
- * @note Polarity is not stored: the tracking pipeline treats ON and OFF events identically.
+ * @note Polarity is not stored because the pipeline consumes ON events only; readers of raw
+ * sensor formats must filter to ON before constructing Events. On the real sensor, ON events form
+ * a compact head leading the star center by ~+0.5 px (a stable centroid), while OFF events form a
+ * long diffuse trailing wake (-2.3 to -3.6 px, aperture-dependent) with no stable centroid, so
+ * including them measurably hurts accuracy (measured on real recordings; the ON/OFF-midpoint
+ * bias-cancellation hypothesis was tested and does not hold).
  */
 struct Event {
     Event() = default;
