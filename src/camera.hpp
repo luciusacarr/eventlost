@@ -1,5 +1,5 @@
 // Imported from UWCubeSat/lost (https://github.com/UWCubeSat/lost), commit 2d94a69f.
-// Unmodified except for this notice.
+// Unmodified except for this notice and the added XCenter()/YCenter() accessors.
 
 #ifndef CAMERA_H
 #define CAMERA_H
@@ -43,6 +43,10 @@ public:
     int YResolution() const { return yResolution; };
     /// Focal length in pixels
     decimal FocalLength() const { return focalLength; };
+    /// Horizontal coordinate of the principal point, in pixels
+    decimal XCenter() const { return xCenter; };
+    /// Vertical coordinate of the principal point, in pixels
+    decimal YCenter() const { return yCenter; };
     /// Horizontal field of view in radians
     decimal Fov() const;
 
