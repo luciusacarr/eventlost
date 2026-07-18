@@ -1,11 +1,12 @@
 // Imported from UWCubeSat/lost (https://github.com/UWCubeSat/lost), commit 2d94a69f.
-// Unmodified except for this notice.
+// Unmodified except for this notice and the added "catalog" option.
 
 // see pipeline-options.hpp for more information
 
 #include <string>
 #include "decimal.hpp"
 
+LOST_CLI_OPTION("catalog"                , std::string, catalogPath             , "tycho2-color-catalog.tsv", optarg, kNoDefaultArgument)
 LOST_CLI_OPTION("min-mag"                , decimal      , minMag                , 100   , STR_TO_DECIMAL(optarg)   , kNoDefaultArgument)
 LOST_CLI_OPTION("max-stars"              , int        , maxStars                , 10000 , atoi(optarg)   , kNoDefaultArgument)
 LOST_CLI_OPTION("min-separation"         , decimal      , minSeparation         , 0.08  , STR_TO_DECIMAL(optarg)   , kNoDefaultArgument)
