@@ -81,7 +81,6 @@ static void PrintUsage() {
               << "Use --help flag on those commands for further help" << std::endl;
 }
 
-// This is separate from `main` just because it's in the `lost` namespace
 static int LostMain(int argc, char **argv) {
     if (argc == 1) {
         PrintUsage();
