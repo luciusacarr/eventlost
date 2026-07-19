@@ -76,6 +76,53 @@ static void PrintEventInputSummary(const EventInput &input) {
     std::cout << "num_expected_trajectory_samples " << (trajectory == NULL ? 0 : trajectory->size()) << std::endl;
 }
 
+/**
+ * Run the tracking pipeline based on the given (for now, hand-parsed) inputs.
+ * Currently: load the recording, build the in-memory database, and run lost-in-space
+ * initialization. The tracking stages land in later milestones, and this moves behind a
+ * TrackOptions X-macro table like DatabaseBuild.
+ */
+static int TrackRun(const std::string &eventsPath, const std::string &catalogPath) {
+    std::unique_ptr<EventInput> input = OpenEventInput(eventsPath);
+    if (input == NULL) {
+        return 1;
+    }
+    PrintEventInputSummary(*input);
+
+    Catalog catalog = ReadTychoColorCatalog(catalogPath);
+    if (catalog.empty()) {
+        return 1;
+    }
+    Catalog narrowed = NarrowCatalog(catalog, 700, 12000, DegToRad(DECIMAL(0.1)));
+    DatabaseOptions databaseOptions;
+    databaseOptions.kvector = true;
+    std::vector<unsigned char> database = BuildMultiDatabaseBuffer(narrowed, databaseOptions);
+    std::cerr << "In-memory database: " << narrowed.size() << " stars, "
+              << database.size() << " bytes" << std::endl;
+
+    EventCentroidParams centroidParams;
+    SeedOmegaParams seedParams;
+    KVectorInitialAttitudeAlgorithm initialAlgorithm(
+        centroidParams, seedParams, DECIMAL(0.030), 5,
+        DegToRad(DECIMAL(0.03)), 100, DECIMAL(0.01), 1000);
+    InitialAttitude initial = initialAlgorithm.Go(*input, 0, (int)input->Events().size(),
+                                                  narrowed, database.data());
+    if (!initial.valid) {
+        std::cerr << "Lost-in-space initialization failed." << std::endl;
+        return 1;
+    }
+    printf("initial_attitude_known 1\n");
+    printf("initial_num_identified %d\n", initial.numIdentifiedStars);
+    printf("initial_attitude %.17g %.17g %.17g %.17g\n",
+           (double)initial.attitude.real, (double)initial.attitude.i,
+           (double)initial.attitude.j, (double)initial.attitude.k);
+    printf("initial_omega %.17g %.17g %.17g\n",
+           (double)initial.angularVelocity.x, (double)initial.angularVelocity.y,
+           (double)initial.angularVelocity.z);
+    std::cerr << "The rest of the track subcommand is not implemented yet." << std::endl;
+    return 0;
+}
+
 static void PrintUsage() {
     std::cout << "Usage: ./eventlost database or ./eventlost track" << std::endl
               << "Use --help flag on those commands for further help" << std::endl;
@@ -157,45 +204,7 @@ static int LostMain(int argc, char **argv) {
             std::cerr << "track requires --events <file>" << std::endl;
             return 1;
         }
-        std::unique_ptr<EventInput> input = OpenEventInput(eventsPath);
-        if (input == NULL) {
-            return 1;
-        }
-        PrintEventInputSummary(*input);
-
-        // Lost-in-space initialization (the tracking stages land in later milestones).
-        Catalog catalog = ReadTychoColorCatalog(catalogPath);
-        if (catalog.empty()) {
-            return 1;
-        }
-        Catalog narrowed = NarrowCatalog(catalog, 700, 12000, DegToRad(DECIMAL(0.1)));
-        DatabaseOptions databaseOptions;
-        databaseOptions.kvector = true;
-        std::vector<unsigned char> database = BuildMultiDatabaseBuffer(narrowed, databaseOptions);
-        std::cerr << "In-memory database: " << narrowed.size() << " stars, "
-                  << database.size() << " bytes" << std::endl;
-
-        EventCentroidParams centroidParams;
-        SeedOmegaParams seedParams;
-        KVectorInitialAttitudeAlgorithm initialAlgorithm(
-            centroidParams, seedParams, DECIMAL(0.030), 5,
-            DegToRad(DECIMAL(0.03)), 100, DECIMAL(0.01), 1000);
-        InitialAttitude initial = initialAlgorithm.Go(*input, 0, (int)input->Events().size(),
-                                                      narrowed, database.data());
-        if (!initial.valid) {
-            std::cerr << "Lost-in-space initialization failed." << std::endl;
-            return 1;
-        }
-        printf("initial_attitude_known 1\n");
-        printf("initial_num_identified %d\n", initial.numIdentifiedStars);
-        printf("initial_attitude %.17g %.17g %.17g %.17g\n",
-               (double)initial.attitude.real, (double)initial.attitude.i,
-               (double)initial.attitude.j, (double)initial.attitude.k);
-        printf("initial_omega %.17g %.17g %.17g\n",
-               (double)initial.angularVelocity.x, (double)initial.angularVelocity.y,
-               (double)initial.angularVelocity.z);
-        std::cerr << "The rest of the track subcommand is not implemented yet." << std::endl;
-        return 0;
+        return lost::TrackRun(eventsPath, catalogPath);
     } else {
         PrintUsage();
     }
