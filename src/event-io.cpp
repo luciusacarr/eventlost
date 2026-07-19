@@ -19,9 +19,11 @@ static std::vector<unsigned char> ReadWholeFile(const std::string &path) {
         std::cerr << "Cannot open event file: " << path << std::endl;
         return std::vector<unsigned char>();
     }
+
     std::streamsize size = file.tellg();
     file.seekg(0, std::ios::beg);
     std::vector<unsigned char> buffer(size);
+
     if (!file.read((char *)buffer.data(), size)) {
         std::cerr << "Cannot read event file: " << path << std::endl;
         return std::vector<unsigned char>();
@@ -34,6 +36,7 @@ static Quaternion DeserializeQuaternion(DeserializeContext *des) {
     double i = DeserializePrimitive<double>(des);
     double j = DeserializePrimitive<double>(des);
     double k = DeserializePrimitive<double>(des);
+
     return Quaternion((decimal)real, (decimal)i, (decimal)j, (decimal)k);
 }
 
@@ -45,23 +48,31 @@ const size_t kLegacyHeaderBytes = 96;
 
 /// Parse an EBIN v1 buffer (the magic value has already been checked, not consumed).
 static std::unique_ptr<EventInput> ParseEbin(const std::vector<unsigned char> &buffer, const std::string &path) {
+    // DeserializePrimitive doesn't bounds-check--prove the fixed header exists first.
     if (buffer.size() < kEbinHeaderBytes) {
         std::cerr << "Truncated EBIN file: " << path << std::endl;
         return std::unique_ptr<EventInput>();
     }
+
     DeserializeContext des(buffer.data());
-    DeserializePrimitive<uint32_t>(&des);  // magic, already checked
+    DeserializePrimitive<uint32_t>(&des); // magic, skip.
+
+    // Check for version mismatch. Add a switch in future versions to keep backward-compatibility.
     uint32_t version = DeserializePrimitive<uint32_t>(&des);
     if (version != kEbinCurrentVersion) {
         std::cerr << "Unsupported EBIN version " << version << " in " << path << std::endl;
         return std::unique_ptr<EventInput>();
     }
+
+    // Load camera params and load reading params.
     uint32_t width = DeserializePrimitive<uint32_t>(&des);
     uint32_t height = DeserializePrimitive<uint32_t>(&des);
     double focalLength = DeserializePrimitive<double>(&des);
     double xCenter = DeserializePrimitive<double>(&des);
     double yCenter = DeserializePrimitive<double>(&des);
+
     DeserializePrimitive<uint32_t>(&des);  // flags, reserved
+
     uint64_t numEvents = DeserializePrimitive<uint64_t>(&des);
     uint64_t numTrajectorySamples = DeserializePrimitive<uint64_t>(&des);
     Quaternion initialAttitude = DeserializeQuaternion(&des);
@@ -70,12 +81,14 @@ static std::unique_ptr<EventInput> ParseEbin(const std::vector<unsigned char> &b
     double omegaZ = DeserializePrimitive<double>(&des);
     int64_t startTimestampUs = DeserializePrimitive<int64_t>(&des);
 
+    // Verify the event sizes match the header.
     if (numTrajectorySamples > (buffer.size() - kEbinHeaderBytes) / kEbinTrajectorySampleBytes ||
         numEvents > (buffer.size() - kEbinHeaderBytes - numTrajectorySamples * kEbinTrajectorySampleBytes) / kEbinEventBytes) {
         std::cerr << "Truncated EBIN file: " << path << std::endl;
         return std::unique_ptr<EventInput>();
     }
 
+    // Load camera-ground-truth coordinates. Not used by pipeline--only testing.
     std::vector<TimedAttitude> expectedTrajectory;
     expectedTrajectory.reserve(numTrajectorySamples);
     for (uint64_t i = 0; i < numTrajectorySamples; i++) {
@@ -84,6 +97,7 @@ static std::unique_ptr<EventInput> ParseEbin(const std::vector<unsigned char> &b
         expectedTrajectory.push_back(TimedAttitude(timestampUs, attitude));
     }
 
+    // Gathers each column ts[], xs[], ys[] and 'zips' them together into the events array.
     const int64_t *timestamps = DeserializeArray<int64_t>(&des, numEvents);
     const uint16_t *xs = DeserializeArray<uint16_t>(&des, numEvents);
     const uint16_t *ys = DeserializeArray<uint16_t>(&des, numEvents);
@@ -93,6 +107,7 @@ static std::unique_ptr<EventInput> ParseEbin(const std::vector<unsigned char> &b
         events.push_back(Event(timestamps[i], xs[i], ys[i]));
     }
 
+    // Builds the camera object and returns the pipeline input.
     Camera camera((decimal)focalLength, (decimal)xCenter, (decimal)yCenter, width, height);
     return std::unique_ptr<EventInput>(new EbinEventInput(
         camera, std::move(events), std::move(expectedTrajectory),
