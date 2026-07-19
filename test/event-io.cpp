@@ -74,58 +74,48 @@ TEST_CASE("EBIN v1 round trip", "[event-io]") {
     CHECK(readBack->ProvidedInitialAngularVelocity()->y == Approx(-0.02));
 }
 
-TEST_CASE("Legacy headerless dump parses", "[event-io]") {
-    TempEventFile temp("test-event-io-legacy.bin");
-
-    // Hand-build a legacy dump: focal,cx,cy; ne,ng (int32); q0[4]; om0[3]; tstart;
-    // ng * (t, q[4]); ne * (t, x, y) — all doubles except the two int32 counts.
-    SerializeContext ser;
-    SerializePrimitive<double>(&ser, 1200.5);
-    SerializePrimitive<double>(&ser, 640.0);
-    SerializePrimitive<double>(&ser, 360.0);
-    SerializePrimitive<int32_t>(&ser, 2);   // numEvents
-    SerializePrimitive<int32_t>(&ser, 1);   // numTrajectorySamples
-    const double q0[4] = {0.9, 0.1, 0.2, 0.3};
-    for (double component : q0) SerializePrimitive<double>(&ser, component);
-    SerializePrimitive<double>(&ser, 0.01);
-    SerializePrimitive<double>(&ser, -0.02);
-    SerializePrimitive<double>(&ser, 0.03);
-    SerializePrimitive<double>(&ser, 5.0);  // tstart seconds
-    const double gt[5] = {5.5, 1.0, 0.0, 0.0, 0.0};
-    for (double value : gt) SerializePrimitive<double>(&ser, value);
-    const double eventTriples[6] = {5.0, 100.0, 200.0, 5.25, 101.0, 201.0};
-    for (double value : eventTriples) SerializePrimitive<double>(&ser, value);
+TEST_CASE("Non-EBIN files are rejected by magic", "[event-io]") {
+    TempEventFile temp("test-event-io-notebin.bin");
     {
+        // A plausible-looking binary file that isn't EBIN (starts with a double, like the
+        // retired legacy dump format did).
         std::ofstream file(temp.path, std::ios::binary);
+        SerializeContext ser;
+        for (int i = 0; i < 20; i++) SerializePrimitive<double>(&ser, 1200.5 + i);
         file.write((const char *)ser.buffer.data(), ser.buffer.size());
     }
-
-    std::unique_ptr<EventInput> input = OpenEventInput(temp.path);
-    REQUIRE(input.get() != NULL);
-
-    // Legacy format assumes 1280x720 and second-based timestamps.
-    CHECK(input->InputCamera().XResolution() == 1280);
-    CHECK(input->InputCamera().YResolution() == 720);
-    REQUIRE(input->Events().size() == 2);
-    CHECK(input->Events()[0].timestampUs == 5000000);
-    CHECK(input->Events()[1].timestampUs == 5250000);
-    CHECK(input->Events()[1].x == 101);
-    CHECK(input->Events()[1].y == 201);
-    REQUIRE(input->ExpectedTrajectory() != NULL);
-    CHECK((*input->ExpectedTrajectory())[0].timestampUs == 5500000);
-    REQUIRE(input->ProvidedInitialAttitude() != NULL);
-    CHECK(input->ProvidedInitialAttitude()->timestampUs == 5000000);
-    CHECK(input->ProvidedInitialAttitude()->attitude.real == Approx(0.9));
+    CHECK(OpenEventInput(temp.path).get() == NULL);
 }
 
 TEST_CASE("Missing and truncated event files fail gracefully", "[event-io]") {
     CHECK(OpenEventInput("this-file-does-not-exist.ebin").get() == NULL);
 
+    // Valid magic, but the file ends inside the fixed header.
     TempEventFile temp("test-event-io-truncated.bin");
     {
         std::ofstream file(temp.path, std::ios::binary);
-        const char just12Bytes[12] = {0};
-        file.write(just12Bytes, sizeof(just12Bytes));
+        SerializeContext ser;
+        SerializePrimitive<uint32_t>(&ser, kEbinMagicValue);
+        SerializePrimitive<uint32_t>(&ser, kEbinCurrentVersion);
+        SerializePrimitive<uint32_t>(&ser, 7);
+        file.write((const char *)ser.buffer.data(), ser.buffer.size());
     }
     CHECK(OpenEventInput(temp.path).get() == NULL);
+
+    // Complete header, but the declared event count doesn't fit in the file.
+    TempEventFile overdeclared("test-event-io-overdeclared.ebin");
+    {
+        EbinEventInput original = MakeTestInput();
+        SerializeContext ser;
+        std::ofstream file(overdeclared.path, std::ios::binary);
+        WriteEbin(original, &file);
+    }
+    {
+        // Corrupt numEvents (offset 48) to a huge value.
+        std::fstream file(overdeclared.path, std::ios::binary | std::ios::in | std::ios::out);
+        file.seekp(48);
+        uint64_t huge = ~(uint64_t)0 / 2;
+        file.write((const char *)&huge, sizeof(huge));
+    }
+    CHECK(OpenEventInput(overdeclared.path).get() == NULL);
 }

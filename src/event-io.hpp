@@ -64,13 +64,10 @@ public:
  * portable between float and double builds.
  *
  * EBIN files contain ON-polarity events only (see the Event polarity note in event-types.hpp);
- * whatever produces an EBIN file is responsible for the polarity filter.
- *
- * For compatibility, this class also reads the legacy headerless dump format produced by the
- * research repo's tracker/dump_track.py (sniffed by the absence of the magic value): doubles
- * focal,cx,cy; int32 numEvents,numGt; double q0[4]; double omega0[3]; double startT; numGt *
- * { double t, double q[4] }; numEvents * { double t, x, y }; camera resolution assumed 1280x720
- * and timestamps in seconds.
+ * whatever produces an EBIN file is responsible for the polarity filter. EBIN is the only
+ * on-disk recording format: readers for raw sensor formats (e.g. a future Evt3EventInput for
+ * Prophesee EVT3) are separate EventInput subclasses, and converters for other cameras should
+ * target this format.
  */
 class EbinEventInput final : public EventInput {
 public:
@@ -99,7 +96,7 @@ private:
 };
 
 /**
- * Read an event recording from \p path, sniffing the format (EBIN v1 or the legacy headerless dump).
+ * Read an EBIN event recording from \p path.
  * @return The recording, or NULL on error (a message is printed to stderr).
  */
 std::unique_ptr<EventInput> OpenEventInput(const std::string &path);
