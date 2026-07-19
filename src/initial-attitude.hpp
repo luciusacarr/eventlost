@@ -106,45 +106,6 @@ private:
 };
 
 /**
- * Lost-in-space via pose-invariant 2-star chord matching with inlier counting. Selected by
- * "chord". Slower and less robust than the k-vector algorithm (it exists as the no-database
- * fallback and for cross-validation against the reference implementation).
- */
-class ChordInitialAttitudeAlgorithm final : public InitialAttitudeAlgorithm {
-public:
-    /**
-     * @param numHypothesisStars The brightest numHypothesisStars catalog stars generate pair
-     * hypotheses; @param numVerificationStars the brightest numVerificationStars are used for
-     * inlier scoring.
-     * @param chordTolerance Chord-length (2 sin(theta/2)) tolerance for pair matching.
-     * @param inlierTolerancePx A detection within this many pixels of a projected catalog star
-     * counts as an inlier.
-     */
-    ChordInitialAttitudeAlgorithm(const EventCentroidParams &centroidParams,
-                                  const SeedOmegaParams &seedParams,
-                                  decimal detectWindowS, int numHypothesisStars,
-                                  int numVerificationStars, int numBrightAnchors,
-                                  decimal chordTolerance, decimal inlierTolerancePx)
-        : centroidParams(centroidParams), seedParams(seedParams), detectWindowS(detectWindowS),
-          numHypothesisStars(numHypothesisStars), numVerificationStars(numVerificationStars),
-          numBrightAnchors(numBrightAnchors), chordTolerance(chordTolerance),
-          inlierTolerancePx(inlierTolerancePx) { }
-
-    InitialAttitude Go(const EventInput &input, int beginIndex, int endIndex,
-                       const Catalog &catalog, const unsigned char *database) const override;
-
-private:
-    EventCentroidParams centroidParams;
-    SeedOmegaParams seedParams;
-    decimal detectWindowS;
-    int numHypothesisStars;
-    int numVerificationStars;
-    int numBrightAnchors;
-    decimal chordTolerance;
-    decimal inlierTolerancePx;
-};
-
-/**
  * "Solve" by reading the bootstrap attitude and angular velocity shipped with the recording.
  * Selected by "gt". Debug/evaluation only: it lets the tracker run with a perfect init, isolating
  * tracking error from initialization error.

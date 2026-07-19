@@ -20,44 +20,6 @@ static Vec3 PixelToRay(double x, double y, const Camera &camera) {
     return ray.Normalize();
 }
 
-/// Orthonormal frame from two vectors (u along e1, v in the e1-e2 plane). Columns are e1,e2,e3.
-static Mat3 Frame2(const Vec3 &u, const Vec3 &v) {
-    Vec3 e1 = u.Normalize();
-    Vec3 e2 = (v - e1 * (v * e1)).Normalize();
-    Vec3 e3 = e1.CrossProduct(e2);
-    return {e1.x, e2.x, e3.x, e1.y, e2.y, e3.y, e1.z, e2.z, e3.z};
-}
-
-/// Rotation R (world->camera) with R*b_i ~ a_i, from two correspondences (a = camera rays, b = world directions).
-static Mat3 RotationFromTwoCorrespondences(const Vec3 &a1, const Vec3 &a2, const Vec3 &b1, const Vec3 &b2) {
-    return Frame2(a1, a2) * Frame2(b1, b2).Transpose();
-}
-
-/// Number of detections within tolerance of some projected verification star.
-static int CountInliers(const Mat3 &rotation, const Stars &detections,
-                        const std::vector<Vec3> &verificationStars, const Camera &camera,
-                        double tolerancePx) {
-    int inliers = 0;
-    double tolerance2 = tolerancePx * tolerancePx;
-    for (const Star &detection : detections) {
-        double best = 1e18;
-        for (const Vec3 &spatial : verificationStars) {
-            Vec3 inCamera = rotation * spatial;
-            if ((double)inCamera.x <= 1e-6) continue;
-            double focalFactor = (double)camera.FocalLength() / (double)inCamera.x;
-            double px = -(double)inCamera.y * focalFactor + (double)camera.XCenter();
-            double py = -(double)inCamera.z * focalFactor + (double)camera.YCenter();
-            if (px < 0 || px >= camera.XResolution() || py < 0 || py >= camera.YResolution()) continue;
-            double dx = px - (double)detection.position.x;
-            double dy = py - (double)detection.position.y;
-            double distance2 = dx * dx + dy * dy;
-            if (distance2 < best) best = distance2;
-        }
-        if (best < tolerance2) inliers++;
-    }
-    return inliers;
-}
-
 /// The subset of \p events with timestamps in [windowStart, windowStart + seconds).
 static int EventsWithinSeconds(const Event *events, int numEvents, decimal seconds) {
     if (numEvents == 0) return 0;
@@ -202,69 +164,6 @@ InitialAttitude KVectorInitialAttitudeAlgorithm::Go(const EventInput &input, int
 
     result.attitude = attitude.GetQuaternion();
     result.numIdentifiedStars = (int)identifiers.size();
-    result.valid = true;
-    result.angularVelocity = SeedAngularVelocity(window, windowLength, result.attitude, camera, seedParams);
-    return result;
-}
-
-InitialAttitude ChordInitialAttitudeAlgorithm::Go(const EventInput &input, int beginIndex, int endIndex,
-                                                  const Catalog &catalog, const unsigned char *) const {
-    InitialAttitude result;
-    const Camera &camera = input.InputCamera();
-    const Event *window = input.Events().data() + beginIndex;
-    int windowLength = endIndex - beginIndex;
-    if (windowLength <= 0) return result;
-
-    int detectCount = EventsWithinSeconds(window, windowLength, detectWindowS);
-    Stars detections = DetectBrightCentroids(window, detectCount, camera, centroidParams);
-    if (detections.size() < 4) return result;
-
-    // Brightest-first star direction subsets for hypotheses and verification.
-    Catalog sorted = catalog;
-    std::sort(sorted.begin(), sorted.end(),
-              [](const CatalogStar &a, const CatalogStar &b) { return a.magnitude < b.magnitude; });
-    std::vector<Vec3> hypothesisStars, verificationStars;
-    for (int i = 0; i < (int)sorted.size() && i < numHypothesisStars; i++) hypothesisStars.push_back(sorted[i].spatial);
-    for (int i = 0; i < (int)sorted.size() && i < numVerificationStars; i++) verificationStars.push_back(sorted[i].spatial);
-
-    std::vector<Vec3> rays;
-    for (const Star &detection : detections) {
-        rays.push_back(PixelToRay((double)detection.position.x, (double)detection.position.y, camera));
-    }
-    int needGood = std::max(6, (int)detections.size() / 2);
-    Mat3 bestRotation = kIdentityMat3;
-    int bestInliers = 0;
-
-    // Try several anchor detections (not just the brightest) so a single noisy blob can't sink the
-    // solve; for each anchor pair (A,B) match the angular separation against catalog pairs.
-    int numAnchors = std::min(4, (int)rays.size());
-    bool goodEnough = false;
-    for (int ai = 0; ai < numAnchors && !goodEnough; ai++) {
-        const Vec3 &a = rays[ai];
-        for (int bi = 0; bi < std::min(numBrightAnchors, (int)rays.size()) && !goodEnough; bi++) {
-            if (bi == ai) continue;
-            const Vec3 &b = rays[bi];
-            double chord = (double)(a - b).Magnitude();  // = 2 sin(theta/2), pose-invariant
-            for (size_t i = 0; i < hypothesisStars.size(); i++) {
-                for (size_t j = 0; j < hypothesisStars.size(); j++) {
-                    if (i == j) continue;
-                    if (std::fabs((double)(hypothesisStars[i] - hypothesisStars[j]).Magnitude() - chord) >
-                        (double)chordTolerance) continue;
-                    Mat3 rotation = RotationFromTwoCorrespondences(a, b, hypothesisStars[i], hypothesisStars[j]);
-                    int inliers = CountInliers(rotation, detections, verificationStars, camera,
-                                               (double)inlierTolerancePx);
-                    if (inliers > bestInliers) {
-                        bestInliers = inliers;
-                        bestRotation = rotation;
-                    }
-                }
-            }
-            goodEnough = bestInliers >= needGood;  // good enough; stop early
-        }
-    }
-    if (bestInliers == 0) return result;
-    result.attitude = DCMToQuaternion(bestRotation);
-    result.numIdentifiedStars = bestInliers;
     result.valid = true;
     result.angularVelocity = SeedAngularVelocity(window, windowLength, result.attitude, camera, seedParams);
     return result;
