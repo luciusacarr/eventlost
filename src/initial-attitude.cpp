@@ -115,7 +115,9 @@ Vec3 SeedAngularVelocity(const Event *events, int numEvents, const Quaternion &a
         }
     };
 
-    // Mutual-nearest matching, accumulating 3x3 normal equations N * omega = rhs.
+    // One-directional nearest matching (each start star takes its closest end star within
+    // maxMatchPx; mismatches are caught by the residual gate below), accumulating the 3x3
+    // normal equations N * omega = rhs.
     auto nearestEndStar = [&](const Star &star) {
         int best = -1;
         double bestDistance = (double)params.maxMatchPx * (double)params.maxMatchPx;
