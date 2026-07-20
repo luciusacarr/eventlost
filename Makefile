@@ -79,6 +79,7 @@ lint:
 
 test: $(BIN) $(TEST_BIN)
 	$(TEST_BIN)
+	bash ./test/scripts/track-parity.sh
 
 $(TEST_BIN): $(TEST_OBJS)
 	$(CXX) $(LDFLAGS) -o $(TEST_BIN) $(TEST_OBJS) $(LIBS)

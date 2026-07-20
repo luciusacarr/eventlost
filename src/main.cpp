@@ -9,11 +9,13 @@
 #include <getopt.h>
 
 #include <bitset>
+#include <chrono>
 #include <cstdio>
 #include <iostream>
 #include <memory>
 #include <string>
 #include <typeinfo>
+#include <utility>
 #include <vector>
 
 #include "catalog.hpp"
@@ -22,9 +24,11 @@
 #include "decimal.hpp"
 #include "event-centroiders.hpp"
 #include "event-io.hpp"
+#include "event-pipeline.hpp"
 #include "event-types.hpp"
 #include "initial-attitude.hpp"
 #include "man-database.h"
+#include "track-output.hpp"
 #include "man-track.h"
 #include "output-stream.hpp"
 #include "star-utils.hpp"
@@ -78,9 +82,7 @@ static void PrintEventInputSummary(const EventInput &input) {
 
 /**
  * Run the tracking pipeline based on the given (for now, hand-parsed) inputs.
- * Currently: load the recording, build the in-memory database, and run lost-in-space
- * initialization. The tracking stages land in later milestones, and this moves behind a
- * TrackOptions X-macro table like DatabaseBuild.
+ * This moves behind a TrackOptions X-macro table like DatabaseBuild once the option table lands.
  */
 static int TrackRun(const std::string &eventsPath, const std::string &catalogPath) {
     std::unique_ptr<EventInput> input = OpenEventInput(eventsPath);
@@ -100,26 +102,31 @@ static int TrackRun(const std::string &eventsPath, const std::string &catalogPat
     std::cerr << "In-memory database: " << narrowed.size() << " stars, "
               << database.size() << " bytes" << std::endl;
 
-    EventCentroidParams centroidParams;
-    SeedOmegaParams seedParams;
-    KVectorInitialAttitudeAlgorithm initialAlgorithm(
-        centroidParams, seedParams, DECIMAL(0.030), 5,
-        DegToRad(DECIMAL(0.03)), 100, DECIMAL(0.01), 1000);
-    InitialAttitude initial = initialAlgorithm.Go(*input, 0, (int)input->Events().size(),
-                                                  narrowed, database.data());
-    if (!initial.valid) {
+    TrackPipelineOptions options;
+    EventPipeline pipeline(options, catalog, narrowed, std::move(database));
+
+    auto wallStart = std::chrono::high_resolution_clock::now();
+    EventPipelineOutput output = pipeline.Go(*input);
+    auto wallEnd = std::chrono::high_resolution_clock::now();
+    double wallSeconds = std::chrono::duration<double>(wallEnd - wallStart).count();
+
+    if (!output.valid) {
         std::cerr << "Lost-in-space initialization failed." << std::endl;
         return 1;
     }
-    printf("initial_attitude_known 1\n");
-    printf("initial_num_identified %d\n", initial.numIdentifiedStars);
     printf("initial_attitude %.17g %.17g %.17g %.17g\n",
-           (double)initial.attitude.real, (double)initial.attitude.i,
-           (double)initial.attitude.j, (double)initial.attitude.k);
+           (double)output.initial.attitude.real, (double)output.initial.attitude.i,
+           (double)output.initial.attitude.j, (double)output.initial.attitude.k);
     printf("initial_omega %.17g %.17g %.17g\n",
-           (double)initial.angularVelocity.x, (double)initial.angularVelocity.y,
-           (double)initial.angularVelocity.z);
-    std::cerr << "The rest of the track subcommand is not implemented yet." << std::endl;
+           (double)output.initial.angularVelocity.x, (double)output.initial.angularVelocity.y,
+           (double)output.initial.angularVelocity.z);
+
+    TrackComparison comparison;
+    if (input->ExpectedTrajectory() != NULL) {
+        comparison = CompareTrackOutput(output, *input->ExpectedTrajectory());
+    }
+    PrintTrackSummary(output, comparison,
+                      output.numEvents > 0 ? wallSeconds / output.numEvents : 0.0, &std::cout);
     return 0;
 }
 
