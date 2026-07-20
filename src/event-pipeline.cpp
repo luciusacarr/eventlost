@@ -80,6 +80,10 @@ EventPipelineOutput EventPipeline::Go(const EventInput &input) {
                                  SToTimestampUs(options.reacqMinIntervalS));
     const int64_t redetectWindowUs = SToTimestampUs(options.reacqRedetectWindowS);
 
+    // Front-end debias is armed by the flag (the b table comes from the options).
+    Debias ekfDebias = options.ekfDebias;
+    ekfDebias.calibrated = options.debiasEkf;
+
     // Smoother capture: trace cadence + expected-trajectory sampling.
     const int64_t traceIntervalUs = SToTimestampUs(options.traceIntervalS);
     int64_t nextTraceUs = events[startIndex].timestampUs;
@@ -128,6 +132,28 @@ EventPipelineOutput EventPipeline::Go(const EventInput &input) {
                                           projPx.data(), projPy.data(), projIndex.data(),
                                           numProjected, assocRadius2);
         if (candidate >= 0) {
+            decimal updateX = (decimal)event.x, updateY = (decimal)event.y;
+            if (ekfDebias.calibrated) {
+                // Shift the event back along its flow (live omega + velocity floor) before the
+                // update; the smoother capture below keeps the raw position.
+                const Vec3 &omega = tracker.AngularVelocity();
+                Vec3 step = {omega.x * DECIMAL(0.02), omega.y * DECIMAL(0.02), omega.z * DECIMAL(0.02)};
+                Quaternion advanced = tracker.Attitude() * So3Exp(step);
+                Vec3 c1 = tracker.Attitude().Rotate(candidates[candidate]);
+                Vec3 c2 = advanced.Rotate(candidates[candidate]);
+                if (c1.x > DECIMAL(1e-9) && c2.x > DECIMAL(1e-9)) {
+                    decimal f1 = camera.FocalLength() / c1.x, f2 = camera.FocalLength() / c2.x;
+                    decimal fx = (-c2.y * f2) - (-c1.y * f1);
+                    decimal fy = (-c2.z * f2) - (-c1.z * f1);
+                    decimal fn = DECIMAL_SQRT(fx * fx + fy * fy);
+                    if (fn > DECIMAL(1e-9)) {
+                        decimal z = ekfDebias.ZShift(candidateMagnitudes[candidate],
+                                                     fn / DECIMAL(0.02));
+                        updateX -= z * fx / fn;
+                        updateY -= z * fy / fn;
+                    }
+                }
+            }
             if (options.eventBatch > 0) {
                 // Batch ~eventBatch events per star into a mini-centroid, one update per batch.
                 if (batchCount.size() != candidates.size()) {
@@ -135,8 +161,8 @@ EventPipelineOutput EventPipeline::Go(const EventInput &input) {
                     batchSumY.assign(candidates.size(), DECIMAL(0.0));
                     batchCount.assign(candidates.size(), 0);
                 }
-                batchSumX[candidate] += (decimal)event.x;
-                batchSumY[candidate] += (decimal)event.y;
+                batchSumX[candidate] += updateX;
+                batchSumY[candidate] += updateY;
                 batchCount[candidate]++;
                 if (batchCount[candidate] >= options.eventBatch) {
                     tracker.Update(candidates[candidate],
@@ -150,7 +176,7 @@ EventPipelineOutput EventPipeline::Go(const EventInput &input) {
                 output.acceptedEvents.push_back(AcceptedEvent(
                     timestampUs, {(decimal)event.x, (decimal)event.y},
                     candidates[candidate], candidateMagnitudes[candidate]));
-            } else if (tracker.Update(candidates[candidate], (decimal)event.x, (decimal)event.y)) {
+            } else if (tracker.Update(candidates[candidate], updateX, updateY)) {
                 output.acceptedEvents.push_back(AcceptedEvent(
                     timestampUs, {(decimal)event.x, (decimal)event.y},
                     candidates[candidate], candidateMagnitudes[candidate]));
@@ -201,6 +227,14 @@ EventPipelineOutput EventPipeline::Go(const EventInput &input) {
     output.numAssociated = tracker.numAssociated;
     output.numUpdates = tracker.numUpdates;
     output.valid = true;
+
+    // --- Causal fixed-lag smoother back-end over the captured events + trace ---
+    if (options.smoother && !output.acceptedEvents.empty()) {
+        output.smoothed = SmoothOnline(output.acceptedEvents, output.trace, camera,
+                                       events[startIndex].timestampUs, events.back().timestampUs,
+                                       options.smootherConfig, options.smootherFit,
+                                       &output.smootherStats, output.reacquisitionTimesUs);
+    }
     return output;
 }
 

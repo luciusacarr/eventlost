@@ -5,6 +5,8 @@
 #include <algorithm>
 #include <vector>
 
+#include "spline-smoother.hpp"
+
 namespace lost {
 
 decimal AttitudeDifferenceArcsec(const Quaternion &a, const Quaternion &b) {
@@ -28,10 +30,36 @@ TrackComparison CompareTrackOutput(const EventPipelineOutput &output,
         errors.push_back(AttitudeDifferenceArcsec(trackerDelta, expectedDelta));
     }
     result.numIntervals = (int)errors.size();
-    if (errors.empty()) return result;
-    std::sort(errors.begin(), errors.end());
-    result.trackerArcsecMedian = errors[errors.size() / 2];
-    result.valid = true;
+    if (!errors.empty()) {
+        std::sort(errors.begin(), errors.end());
+        result.trackerArcsecMedian = errors[errors.size() / 2];
+        result.valid = true;
+    }
+
+    // Smoothed trajectory: same delta metric, restricted to intervals inside the smoothed span.
+    if (!output.smoothed.empty()) {
+        std::vector<decimal> smootherErrors;
+        for (size_t i = 0; i + 1 < expected.size(); i++) {
+            if (i >= output.attitudeKnown.size() || !output.attitudeKnown[i] || !output.attitudeKnown[i + 1]) {
+                continue;
+            }
+            if (expected[i].timestampUs < output.smoothed.front().timestampUs ||
+                expected[i + 1].timestampUs > output.smoothed.back().timestampUs) {
+                continue;
+            }
+            Quaternion smoothedDelta =
+                InterpolateTrajectory(output.smoothed, expected[i].timestampUs).Conjugate() *
+                InterpolateTrajectory(output.smoothed, expected[i + 1].timestampUs);
+            Quaternion expectedDelta = expected[i].attitude.Conjugate() * expected[i + 1].attitude;
+            smootherErrors.push_back(AttitudeDifferenceArcsec(smoothedDelta, expectedDelta));
+        }
+        result.smootherNumIntervals = (int)smootherErrors.size();
+        if (!smootherErrors.empty()) {
+            std::sort(smootherErrors.begin(), smootherErrors.end());
+            result.smootherArcsecMedian = smootherErrors[smootherErrors.size() / 2];
+            result.smootherValid = true;
+        }
+    }
     return result;
 }
 
@@ -53,6 +81,20 @@ void PrintTrackSummary(const EventPipelineOutput &output, const TrackComparison 
     if (comparison.valid) {
         os << "tracker_num_intervals " << comparison.numIntervals << std::endl;
         os << "tracker_arcsec_median " << comparison.trackerArcsecMedian << std::endl;
+    }
+    if (!output.smoothed.empty()) {
+        os << "smoother_num_windows " << output.smootherStats.numWindows << std::endl;
+        os << "smoother_accepted_events " << output.acceptedEvents.size() << std::endl;
+        os << "smoother_avg_fit_ms " << output.smootherStats.avgFitMs << std::endl;
+        os << "smoother_refits_per_s " << output.smootherStats.refitsPerSecond << std::endl;
+    }
+    if (comparison.smootherValid) {
+        os << "smoother_num_intervals " << comparison.smootherNumIntervals << std::endl;
+        os << "smoother_arcsec_median " << comparison.smootherArcsecMedian << std::endl;
+        if (comparison.valid && comparison.trackerArcsecMedian > DECIMAL(0.0)) {
+            os << "smoother_over_tracker_ratio "
+               << comparison.smootherArcsecMedian / comparison.trackerArcsecMedian << std::endl;
+        }
     }
     if (wallSecondsPerEvent > 0) {
         os << "microseconds_per_event " << wallSecondsPerEvent * 1e6 << std::endl;

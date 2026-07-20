@@ -19,6 +19,10 @@ public:
     decimal trackerArcsecMedian = DECIMAL(0.0);
     /// Number of consecutive expected-sample intervals compared.
     int numIntervals = 0;
+    /// Same metric for the smoothed trajectory (only intervals inside its time span).
+    bool smootherValid = false;
+    decimal smootherArcsecMedian = DECIMAL(0.0);
+    int smootherNumIntervals = 0;
 };
 
 /// Angular difference between two attitudes, in arcseconds.

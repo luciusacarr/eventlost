@@ -15,6 +15,7 @@
 #include "event-types.hpp"
 #include "initial-attitude.hpp"
 #include "reacquisition.hpp"
+#include "spline-smoother.hpp"
 #include "star-utils.hpp"
 
 namespace lost {
@@ -70,7 +71,28 @@ public:
     decimal pyramidMaxMismatchProbability = DECIMAL(0.01);
     long pyramidCutoff = 1000;
 
-    TrackPipelineOptions() { reacqCentroid.maxCentroids = 20; }
+    /// Run the causal fixed-lag smoother back-end after tracking.
+    bool smoother = true;
+    SmootherConfig smootherConfig;
+    /// Smoother fit tuning; robustScale 3.0 is the validated real-event configuration.
+    SplineFitParams smootherFit;
+
+    /**
+     * Front-end debias: shift each associated event back along its flow by z(mag, v) before the
+     * filter update (the smoother still captures raw events). Off by default; when enabled,
+     * Debias::b defaults to the cross-track sensor calibration of the validated tracker.
+     */
+    bool debiasEkf = false;
+    Debias ekfDebias;
+
+    TrackPipelineOptions() {
+        reacqCentroid.maxCentroids = 20;
+        smootherFit.robustScale = DECIMAL(3.0);
+        const decimal kSensorB[Debias::kNumBins] = {DECIMAL(0.006),   DECIMAL(0.007),
+                                                    DECIMAL(0.003),   DECIMAL(-0.0005),
+                                                    DECIMAL(-0.004),  DECIMAL(0.0)};
+        for (int i = 0; i < Debias::kNumBins; i++) ekfDebias.b[i] = kSensorB[i];
+    }
 };
 
 /// Everything a tracking run produces. The analogue of LOST's PipelineOutput.
@@ -90,6 +112,9 @@ public:
     std::vector<bool> attitudeKnown;
     /// Timestamps of successful re-acquisitions.
     std::vector<int64_t> reacquisitionTimesUs;
+    /// Smoothed attitude samples (one per window, at window end - lag). Empty if disabled.
+    std::vector<TimedAttitude> smoothed;
+    SmootherStats smootherStats;
 
     long numEvents = 0;
     long numAssociated = 0;

@@ -32,4 +32,6 @@ check num_candidate_refreshes 1            0
 check num_reacquisitions     0             0
 check tracker_num_intervals  59            0
 check tracker_arcsec_median  40.450190760  0.01
+check smoother_num_windows   594           0
+check smoother_arcsec_median 27.783424500  0.02
 echo "track-parity PASS"
