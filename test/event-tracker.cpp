@@ -39,13 +39,13 @@ std::vector<Vec3> GoldenStars() {
     return stars;
 }
 
-MekfTracker GoldenTracker() {
+MekfTracker GoldenTracker(const MekfParams &params = MekfParams()) {
     Camera camera(DECIMAL(kGoldenFocal), DECIMAL(kGoldenXCenter), DECIMAL(kGoldenYCenter), 1280, 720);
     InitialAttitude initial;
     initial.attitude = GoldenInitialAttitude();
     initial.angularVelocity = {DECIMAL(0.01), DECIMAL(-0.02), DECIMAL(0.005)};
     initial.valid = true;
-    MekfTracker tracker((MekfParams()));
+    MekfTracker tracker(params);
     tracker.Init(initial, 0, camera);
     return tracker;
 }
@@ -117,6 +117,83 @@ TEST_CASE("MEKF matches the golden trace of the original tracker", "[event-track
     CHECK(checkpointsCompared == 100);
     CHECK(accepted == 3959);   // 41 outliers rejected by the Mahalanobis gate
 }
+
+TEST_CASE("9-DOF MEKF matches the golden traces of the original tracker", "[event-tracker]") {
+    struct FixtureCase {
+        const char *path;
+        decimal slewGateW0;
+    };
+    // Same scenario as the 6-DOF golden trace; psi = 2e-4 enables the WNOJ model. The second
+    // fixture runs with the differentiable slew gate active (|omega| ~ 0.023 rad/s vs w0 = 0.03).
+    const FixtureCase cases[2] = {
+        {"test/fixtures/mekf9-golden.csv", DECIMAL(1e18)},
+        {"test/fixtures/mekf9-slew-golden.csv", DECIMAL(0.03)},
+    };
+    for (const FixtureCase &fixtureCase : cases) {
+        INFO(fixtureCase.path);
+        std::ifstream fixture(fixtureCase.path);
+        REQUIRE(fixture.is_open());
+
+        MekfParams params;
+        params.psi = DECIMAL(2e-4);
+        params.slewGateW0 = fixtureCase.slewGateW0;
+        std::vector<Vec3> stars = GoldenStars();
+        MekfTracker tracker = GoldenTracker(params);
+        REQUIRE(tracker.IsAccelModel());
+
+        std::string line;
+        std::getline(fixture, line);  // header comment
+        long accepted = 0;
+        int nextCheckStep = -1;
+        std::vector<double> golden;
+        auto readCheckpoint = [&]() {
+            if (!std::getline(fixture, line)) return false;
+            golden.clear();
+            std::stringstream ss(line);
+            std::string field;
+            while (std::getline(ss, field, ',')) golden.push_back(std::stod(field));
+            nextCheckStep = (int)golden[0];
+            return true;
+        };
+        REQUIRE(readCheckpoint());
+
+        int checkpointsCompared = 0;
+        for (int k = 1; k <= 4000; k++) {
+            tracker.Predict((int64_t)k * 500);
+            const Vec3 &star = stars[k % 6];
+            double hx, hy;
+            if (PredictPixel(tracker, star, &hx, &hy)) {
+                double px = hx + 0.8 * std::sin(k * 0.37);
+                double py = hy + 0.8 * std::cos(k * 0.91);
+                if (k % 97 == 0) px += 25.0;
+                if (tracker.Update(star, (decimal)px, (decimal)py)) accepted++;
+            }
+            if (k == nextCheckStep) {
+                // Columns: step, q[4], omega[3], alpha[3], accepted, adaptR2, P9[81].
+                CHECK((double)tracker.Attitude().real == Approx(golden[1]).margin(1e-12));
+                CHECK((double)tracker.Attitude().i == Approx(golden[2]).margin(1e-12));
+                CHECK((double)tracker.Attitude().j == Approx(golden[3]).margin(1e-12));
+                CHECK((double)tracker.Attitude().k == Approx(golden[4]).margin(1e-12));
+                CHECK((double)tracker.AngularVelocity().x == Approx(golden[5]).margin(1e-12));
+                CHECK((double)tracker.AngularVelocity().y == Approx(golden[6]).margin(1e-12));
+                CHECK((double)tracker.AngularVelocity().z == Approx(golden[7]).margin(1e-12));
+                CHECK((double)tracker.AngularAcceleration().x == Approx(golden[8]).margin(1e-12));
+                CHECK((double)tracker.AngularAcceleration().y == Approx(golden[9]).margin(1e-12));
+                CHECK((double)tracker.AngularAcceleration().z == Approx(golden[10]).margin(1e-12));
+                CHECK(accepted == (long)golden[11]);
+                CHECK((double)tracker.AdaptiveAssocRadius2(DECIMAL(4.0), DECIMAL(3.0), DECIMAL(30.0)) ==
+                      Approx(golden[12]).margin(1e-12));
+                for (int i = 0; i < 81; i++) {
+                    CHECK((double)tracker.CovarianceEntry(i / 9, i % 9) == Approx(golden[13 + i]).margin(1e-12));
+                }
+                checkpointsCompared++;
+                if (!readCheckpoint()) break;
+            }
+        }
+        CHECK(checkpointsCompared == 100);
+        CHECK(accepted == 3959);
+    }
+}
 #endif
 
 TEST_CASE("MEKF invariants hold through a tracking run", "[event-tracker]") {
@@ -151,6 +228,65 @@ TEST_CASE("MEKF invariants hold through a tracking run", "[event-tracker]") {
         }
     }
     CHECK(tracker.numUpdates > 1000);
+}
+
+TEST_CASE("9-DOF MEKF invariants hold through a tracking run", "[event-tracker]") {
+#ifdef LOST_FLOAT_MODE
+    const double kNormEpsilon = 1e-5, kSymmetryMargin = 1e-7;
+#else
+    const double kNormEpsilon = 1e-9, kSymmetryMargin = 1e-14;
+#endif
+    MekfParams params;
+    params.psi = DECIMAL(2e-4);
+    params.slewGateW0 = DECIMAL(0.03);  // gate active
+    std::vector<Vec3> stars = GoldenStars();
+    MekfTracker tracker = GoldenTracker(params);
+
+    for (int k = 1; k <= 1500; k++) {
+        tracker.Predict((int64_t)k * 700);
+        const Vec3 &star = stars[(k * 5) % 6];
+        double hx, hy;
+        if (PredictPixel(tracker, star, &hx, &hy)) {
+            tracker.Update(star, (decimal)(hx + 0.5 * std::sin(k * 0.61)), (decimal)(hy - 0.5 * std::cos(k * 0.23)));
+        }
+        if (k % 250 != 0) continue;
+
+        const Quaternion &q = tracker.Attitude();
+        CHECK((double)(q.real * q.real + q.i * q.i + q.j * q.j + q.k * q.k) == Approx(1.0).epsilon(kNormEpsilon));
+        for (int i = 0; i < 9; i++) {
+            CHECK((double)tracker.CovarianceEntry(i, i) > 0.0);
+            for (int j = 0; j < i; j++) {
+                double a = (double)tracker.CovarianceEntry(i, j), b = (double)tracker.CovarianceEntry(j, i);
+                CHECK(a == Approx(b).margin(kSymmetryMargin));
+            }
+        }
+    }
+    CHECK(tracker.numUpdates > 1000);
+}
+
+TEST_CASE("Adaptive association radius: capped when uncertain, near base when locked", "[event-tracker]") {
+    // Fresh off Init the attitude sigma (sqrt(1e-4) rad ~ 70 px here) exceeds the cap: the radius
+    // must sit exactly at the cap — that's the "wide after (re)acquisition" half of the design.
+    MekfTracker fresh = GoldenTracker();
+    CHECK((double)fresh.AdaptiveAssocRadius2(DECIMAL(4.0), DECIMAL(3.0), DECIMAL(30.0)) == Approx(900.0));
+
+    // After converging on measurements, the covariance term shrinks and the radius approaches the
+    // base — the "tight when locked" half.
+    std::vector<Vec3> stars = GoldenStars();
+    MekfTracker locked = GoldenTracker();
+    for (int k = 1; k <= 1200; k++) {
+        locked.Predict((int64_t)k * 500);
+        const Vec3 &star = stars[k % 6];
+        double hx, hy;
+        if (PredictPixel(locked, star, &hx, &hy)) {
+            locked.Update(star, (decimal)(hx + 0.3 * std::sin(k * 0.5)), (decimal)(hy + 0.3 * std::cos(k * 0.4)));
+        }
+    }
+    double locked2 = (double)locked.AdaptiveAssocRadius2(DECIMAL(4.0), DECIMAL(3.0), DECIMAL(30.0));
+    // Converged radius is set by the phi/measurement-noise balance (sigma ~ a couple px at this
+    // tuning), so: well off the cap, never tighter than the base radius.
+    CHECK(locked2 < 300.0);
+    CHECK(locked2 >= 16.0);
 }
 
 TEST_CASE("MEKF projection and association basics", "[event-tracker]") {

@@ -27,6 +27,21 @@ public:
     decimal p0Attitude = DECIMAL(1e-4);
     /// Initial angular velocity error variance, (rad/s)^2 (per axis).
     decimal p0Omega = DECIMAL(1e-3);
+    /**
+     * Jerk white-noise PSD, rad^2/s^5. Zero (the default) selects the classic 6-DOF
+     * constant-omega filter; positive selects the 9-DOF constant-angular-acceleration
+     * (white-noise-on-jerk) model, which tracks curved motion with less lag.
+     */
+    decimal psi = DECIMAL(0.0);
+    /// Initial angular acceleration error variance, (rad/s^2)^2 (per axis). 9-DOF only.
+    decimal p0Alpha = DECIMAL(1e-2);
+    /**
+     * Slew scale (rad/s) of the differentiable acceleration gate g(|omega|) = exp(-(|omega|/w0)^2):
+     * the acceleration's contribution to the prediction fades smoothly to zero as the slew rate
+     * grows past w0 (the constant-acceleration model helps smooth motion but overshoots fast
+     * slews). The default effectively disables the gate (always full acceleration). 9-DOF only.
+     */
+    decimal slewGateW0 = DECIMAL(1e18);
 };
 
 /**
@@ -87,6 +102,15 @@ public:
                   const int *projIndex, int numProjected, decimal radius2 = DECIMAL(-1.0)) const;
 
     /**
+     * Confidence-scaled association radius squared, for passing to Associate: the attitude-error
+     * covariance projects to a pixel position uncertainty (sigma ~ focal * sigma_attitude), and
+     * the radius is \p basePx (converged precision) widened by \p kSigma of that, capped at
+     * \p maxPx. Tight when locked, wide after drift or re-acquisition — the principled form of a
+     * hand-tuned adaptive radius, driven by the filter's own confidence.
+     */
+    decimal AdaptiveAssocRadius2(decimal basePx, decimal kSigma, decimal maxPx) const;
+
+    /**
      * Kalman update from one event at (\p px, \p py) associated to the catalog star with unit
      * vector \p starSpatial.
      * @return true if the update was applied; false if the star is behind the camera, the
@@ -98,10 +122,16 @@ public:
     const Quaternion &Attitude() const { return attitude; }
     /// Current angular velocity estimate (rad/s, camera frame).
     const Vec3 &AngularVelocity() const { return angularVelocity; }
+    /// Current angular acceleration estimate (rad/s^2, camera frame). Zero in 6-DOF mode.
+    const Vec3 &AngularAcceleration() const { return angularAcceleration; }
+    /// Whether the 9-DOF constant-acceleration model is active (MekfParams::psi > 0).
+    bool IsAccelModel() const { return accelModel; }
     /// Current filter time in microseconds.
     int64_t TimestampUs() const { return timestampUs; }
-    /// Error covariance entry (row, column) in the 6x6 tangent-space covariance. For tests.
-    decimal CovarianceEntry(int row, int column) const { return covariance[row * 6 + column]; }
+    /// Error covariance entry (row, column): 6x6 in constant-omega mode, 9x9 in accel mode. For tests.
+    decimal CovarianceEntry(int row, int column) const {
+        return accelModel ? covariance9[row * 9 + column] : covariance[row * 6 + column];
+    }
 
     /// Events seen (every Predict call). Diagnostic.
     long numEvents = 0;
@@ -111,12 +141,18 @@ public:
     long numUpdates = 0;
 
 private:
+    void PredictAccel(decimal dt);
+    bool UpdateAccel(const Vec3 &starSpatial, decimal px, decimal py);
+
     MekfParams params;
     Camera camera;
     Quaternion attitude;
     Vec3 angularVelocity = {DECIMAL(0.0), DECIMAL(0.0), DECIMAL(0.0)};
+    Vec3 angularAcceleration = {DECIMAL(0.0), DECIMAL(0.0), DECIMAL(0.0)};
+    bool accelModel = false;
     int64_t timestampUs = 0;
     decimal covariance[36] = {DECIMAL(0.0)};
+    decimal covariance9[81] = {DECIMAL(0.0)};
 };
 
 }  // namespace lost
