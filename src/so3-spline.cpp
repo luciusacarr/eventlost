@@ -42,15 +42,23 @@ static const decimal kCumulativeBasis[16] = {
     DECIMAL(1.0), DECIMAL(3.0), DECIMAL(3.0),  DECIMAL(-2.0),
     DECIMAL(0.0), DECIMAL(0.0), DECIMAL(0.0),  DECIMAL(1.0)};
 
-/// Clamped segment index and basis weights for time t.
-static void SplineBasis(int numControls, decimal t0, decimal knotDt, decimal t,
+/**
+ * Clamped segment index and basis weights for time t.
+ * The upper clamp is applied before the lower one: with numControls < 4 the upper bound is
+ * negative, and clamping in the other order would leave a negative segment index that indexes
+ * before the start of the control array. Callers still must not pass numControls < 4 (the
+ * segment then covers fewer than the four controls a cubic needs); the public entry points
+ * reject that case.
+ */
+static void SplineBasis(int numControls, double t0, double knotDt, double t,
                         int *segment, decimal lambda[4]) {
-    int s = (int)DECIMAL_FLOOR((t - t0) / knotDt);
-    if (s < 0) s = 0;
+    int s = (int)std::floor((t - t0) / knotDt);
     if (s > numControls - 4) s = numControls - 4;
-    decimal u = (t - t0) / knotDt - s;
-    if (u < DECIMAL(0.0)) u = DECIMAL(0.0);
-    if (u > DECIMAL(1.0)) u = DECIMAL(1.0);
+    if (s < 0) s = 0;
+    double uDouble = (t - t0) / knotDt - s;
+    if (uDouble < 0.0) uDouble = 0.0;
+    if (uDouble > 1.0) uDouble = 1.0;
+    decimal u = (decimal)uDouble;
     decimal uu[4] = {DECIMAL(1.0), u, u * u, u * u * u};
     for (int i = 0; i < 4; i++) {
         decimal a = DECIMAL(0.0);
@@ -60,8 +68,13 @@ static void SplineBasis(int numControls, decimal t0, decimal knotDt, decimal t,
     *segment = s;
 }
 
-Quaternion So3SplineQuery(const Quaternion *controls, int numControls, decimal t0, decimal knotDt,
-                          decimal t) {
+Quaternion So3SplineQuery(const Quaternion *controls, int numControls, double t0, double knotDt,
+                          double t) {
+    if (numControls < 4) {
+        // A cubic segment needs four controls; degrade gracefully rather than read out of bounds.
+        return numControls > 0 ? NormalizedQuaternion(controls[0])
+                               : Quaternion(DECIMAL(1.0), DECIMAL(0.0), DECIMAL(0.0), DECIMAL(0.0));
+    }
     int s;
     decimal lambda[4];
     SplineBasis(numControls, t0, knotDt, t, &s, lambda);
@@ -113,9 +126,20 @@ static Mat3 RightJacobianInverse(const Vec3 &w) {
     return kIdentityMat3 + K * DECIMAL(0.5) + (K * K) * c;
 }
 
-void So3SplineResidualBlock(const Quaternion *controls, int numControls, decimal t0, decimal knotDt,
+/// Zero a residual/Jacobian block (star behind the camera, or too few controls).
+static void ZeroResidualBlock(decimal residual[2], decimal jacobian[2][12]) {
+    residual[0] = residual[1] = DECIMAL(0.0);
+    for (int a = 0; a < 2; a++)
+        for (int b = 0; b < 12; b++) jacobian[a][b] = DECIMAL(0.0);
+}
+
+void So3SplineResidualBlock(const Quaternion *controls, int numControls, double t0, double knotDt,
                             const Camera &camera, const SplineEvent &event, decimal invSigma,
                             decimal residual[2], decimal jacobian[2][12]) {
+    if (numControls < 4) {
+        ZeroResidualBlock(residual, jacobian);
+        return;
+    }
     int s;
     decimal lambda[4];
     SplineBasis(numControls, t0, knotDt, event.t, &s, lambda);
@@ -129,9 +153,7 @@ void So3SplineResidualBlock(const Quaternion *controls, int numControls, decimal
     Quaternion q = NormalizedQuaternion(controls[s] * A1 * A2 * A3);
     Vec3 inCamera = q.Rotate(event.star);
     if (inCamera.x <= DECIMAL(1e-9)) {
-        residual[0] = residual[1] = DECIMAL(0.0);
-        for (int a = 0; a < 2; a++)
-            for (int b = 0; b < 12; b++) jacobian[a][b] = DECIMAL(0.0);
+        ZeroResidualBlock(residual, jacobian);
         return;
     }
     decimal F = camera.FocalLength(), x0 = inCamera.x, f = F / x0;
@@ -198,7 +220,13 @@ static bool CholeskySolve(decimal *A, const decimal *b, decimal *x, int n) {
 }
 
 int FitSo3Spline(const std::vector<SplineEvent> &events, Quaternion *controls, int numControls,
-                 decimal t0, decimal knotDt, const Camera &camera, const SplineFitParams &params) {
+                 double t0, double knotDt, const Camera &camera, const SplineFitParams &params) {
+    // The working arrays below are fixed-size for kMaxSplineControls; refuse rather than smash
+    // the stack if a caller asks for more (or for fewer than one cubic segment). -1 rather than 0
+    // so the caller can tell rejection from a fit that legitimately took zero iterations.
+    if (numControls < 4 || numControls > kMaxSplineControls) {
+        return -1;
+    }
     const int N = numControls;
     const int nx = 3 * N;
     const int ne = (int)events.size();
@@ -215,9 +243,9 @@ int FitSo3Spline(const std::vector<SplineEvent> &events, Quaternion *controls, i
     // Pre-bin each event to its 4-control support segment (the only controls it depends on).
     std::vector<int> seg(ne);
     for (int i = 0; i < ne; i++) {
-        int s = (int)DECIMAL_FLOOR((events[i].t - t0) / knotDt);
-        if (s < 0) s = 0;
+        int s = (int)std::floor((events[i].t - t0) / knotDt);
         if (s > N - 4) s = N - 4;
+        if (s < 0) s = 0;
         seg[i] = s;
     }
     auto setC = [&](int k) {

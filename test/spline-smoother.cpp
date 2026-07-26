@@ -80,6 +80,61 @@ TEST_CASE("Debias shift floors, interpolates, and clamps", "[spline-smoother]") 
     }
 }
 
+TEST_CASE("Smoother config validates its control budget", "[spline-smoother]") {
+    // Regression guard: N = ceil(window/knot) + 4 indexes fixed-size arrays of kMaxSplineControls.
+    // An over-budget config must be rejected up front, not smash the stack.
+    SmootherConfig config;
+    CHECK(config.NumControls() == 10);   // defaults: ceil(0.30/0.05) + 4
+    CHECK(config.IsValid());
+
+    SECTION("the largest supported window is accepted, one knot more is not") {
+        config.knotS = 0.05;
+        config.windowS = 0.05 * (kMaxSplineControls - 4);   // exactly kMaxSplineControls
+        CHECK(config.NumControls() == kMaxSplineControls);
+        CHECK(config.IsValid());
+        // One knot more is over budget. (The exact count can round up by one more: the ratio is
+        // computed in floating point, e.g. 1.45/0.05 == 29.000000000000004, and NumControls
+        // deliberately errs on the conservative side by taking the ceiling.)
+        config.windowS += 0.05;
+        CHECK(config.NumControls() > kMaxSplineControls);
+        CHECK_FALSE(config.IsValid());
+    }
+
+    SECTION("degenerate times are rejected") {
+        SmootherConfig bad;
+        bad.knotS = 0.0;
+        CHECK_FALSE(bad.IsValid());
+        bad = SmootherConfig();
+        bad.outputDtS = 0.0;
+        CHECK_FALSE(bad.IsValid());
+        bad = SmootherConfig();
+        bad.lagS = bad.windowS + 0.1;   // lag beyond the window has no data to smooth
+        CHECK_FALSE(bad.IsValid());
+    }
+
+    SECTION("an over-budget config yields no output instead of overflowing") {
+        std::vector<AcceptedEvent> accepted;
+        std::vector<TimedAttitude> trace;
+        for (int k = 0; k < 2000; k++) {
+            accepted.push_back(AcceptedEvent((int64_t)k * 1000, {DECIMAL(640.0), DECIMAL(360.0)},
+                                             {DECIMAL(1.0), DECIMAL(0.0), DECIMAL(0.0)}, DECIMAL(4.0)));
+        }
+        for (int k = 0; k <= 100; k++) {
+            trace.push_back(TimedAttitude((int64_t)k * 20000,
+                                          Quaternion(DECIMAL(1.0), DECIMAL(0.0), DECIMAL(0.0), DECIMAL(0.0))));
+        }
+        SmootherConfig over;
+        over.windowS = 2.0;              // ceil(2.0/0.05) + 4 = 44 > 32
+        over.knotS = 0.05;
+        REQUIRE_FALSE(over.IsValid());
+        Camera camera(DECIMAL(1000.0), 1280, 720);
+        SplineFitParams fitParams;
+        std::vector<TimedAttitude> smoothed =
+            SmoothOnline(accepted, trace, camera, 0, 2000000, over, fitParams);
+        CHECK(smoothed.empty());
+    }
+}
+
 #ifndef LOST_FLOAT_MODE
 namespace {
 

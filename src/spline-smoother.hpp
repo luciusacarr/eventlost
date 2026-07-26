@@ -51,19 +51,31 @@ Debias CalibrateDebias(const std::vector<AcceptedEvent> &accepted,
                        const std::vector<TimedAttitude> &trace, const Camera &camera,
                        int64_t trainUntilUs, decimal velocityFloor = DECIMAL(20.0));
 
-/// Tuning for SmoothOnline. Defaults are the validated smoother operating point.
+/**
+ * Tuning for SmoothOnline. Defaults are the validated smoother operating point.
+ * Times are `double`, not #decimal — see SplineEvent for why time never follows the decimal mode.
+ */
 class SmootherConfig {
 public:
     /// Sliding window length, seconds.
-    decimal windowS = DECIMAL(0.30);
+    double windowS = 0.30;
     /// Spline knot spacing, seconds.
-    decimal knotS = DECIMAL(0.05);
+    double knotS = 0.05;
     /// Output latency: each window emits the attitude at (window end - lag), seconds.
-    decimal lagS = DECIMAL(0.10);
+    double lagS = 0.10;
     /// Window slide (and output sample spacing), seconds.
-    decimal outputDtS = DECIMAL(0.05);
+    double outputDtS = 0.05;
     /// Cap on events per window fit (subsampled by stride beyond this).
     int maxEventsPerWindow = 100000;
+
+    /**
+     * Number of spline controls a window needs: ceil(windowS / knotS) + 4.
+     * SmoothOnline refuses to run unless this is in [4, kMaxSplineControls] — the fit's working
+     * arrays are fixed-size for that bound.
+     */
+    int NumControls() const;
+    /// Whether NumControls() is within the supported range (and the times are sane).
+    bool IsValid() const;
 };
 
 /// Diagnostics from a SmoothOnline run.
@@ -85,6 +97,9 @@ public:
  * \p trace (the tracker's attitude samples) seeds the first window's controls and any window
  * after a re-acquisition reset (\p resetsUs; the fit never smooths across a reset).
  * \p debias, when calibrated, shifts each event back along its flow before fitting.
+ *
+ * Returns an empty trajectory (and logs to stderr) when \p config fails SmootherConfig::IsValid,
+ * i.e. when the window/knot ratio would need more spline controls than the fit supports.
  */
 std::vector<TimedAttitude> SmoothOnline(const std::vector<AcceptedEvent> &accepted,
                                         const std::vector<TimedAttitude> &trace,

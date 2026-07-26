@@ -14,7 +14,13 @@ namespace lost {
 /// The result of a lost-in-space initialization (or re-acquisition) attempt.
 class InitialAttitude {
 public:
-    /// World-to-camera attitude at the beginning of the solved window.
+    /**
+     * World-to-camera attitude for the solved window.
+     * Centroids are accumulated over the algorithm's detection window, so this is effectively the
+     * attitude at the middle of that accumulation, not an instant. Callers stamp it with a
+     * specific time (see MekfTracker::Init); with a long detection window on a fast slew the
+     * resulting epoch error is real and is absorbed by the filter's initial covariance.
+     */
     Quaternion attitude = Quaternion(DECIMAL(1.0), DECIMAL(0.0), DECIMAL(0.0), DECIMAL(0.0));
     /// Angular velocity seed (rad/s, camera frame). Zero when the flow fit was unreliable.
     Vec3 angularVelocity = {DECIMAL(0.0), DECIMAL(0.0), DECIMAL(0.0)};

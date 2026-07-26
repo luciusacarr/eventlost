@@ -289,6 +289,28 @@ TEST_CASE("Adaptive association radius: capped when uncertain, near base when lo
     CHECK(locked2 >= 16.0);
 }
 
+TEST_CASE("MEKF state is defined before Init", "[event-tracker]") {
+    // Regression guard: the constructor must fully initialize. A pre-Init read used to hit
+    // indeterminate quaternion storage (UB), and IsAccelModel() disagreed with params.
+    MekfParams sixDof;
+    MekfTracker fresh(sixDof);
+    const Quaternion &q = fresh.Attitude();
+    CHECK((double)q.real == 1.0);
+    CHECK((double)q.i == 0.0);
+    CHECK((double)q.j == 0.0);
+    CHECK((double)q.k == 0.0);
+    CHECK((double)fresh.AngularVelocity().x == 0.0);
+    CHECK((double)fresh.AngularAcceleration().z == 0.0);
+    CHECK(fresh.TimestampUs() == 0);
+    CHECK_FALSE(fresh.IsAccelModel());
+
+    MekfParams nineDof;
+    nineDof.psi = DECIMAL(2e-4);
+    MekfTracker freshAccel(nineDof);
+    CHECK(freshAccel.IsAccelModel());   // consistent with params, not just after Init
+    CHECK((double)freshAccel.Attitude().real == 1.0);
+}
+
 TEST_CASE("MEKF projection and association basics", "[event-tracker]") {
     std::vector<Vec3> stars = GoldenStars();
     MekfTracker tracker = GoldenTracker();

@@ -14,15 +14,19 @@ const int kMaxSplineControls = 32;
 
 /**
  * One measurement for the spline fit: a gate-accepted event and its associated star.
- * Times are seconds (typically relative to the fit window; only differences to \p t0 matter).
+ *
+ * Times are seconds and are always `double`, never #decimal: a float-mode build would quantize
+ * an absolute sensor timestamp to ~2 us at 30 s and to hundreds of us at hour-scale clocks,
+ * which is exactly the precision the int64-microsecond Event representation exists to preserve.
+ * Time is a coordinate, not a physical quantity that follows the decimal mode.
  */
 class SplineEvent {
 public:
     SplineEvent() = default;
-    SplineEvent(decimal t, decimal px, decimal py, const Vec3 &star, decimal magnitude)
+    SplineEvent(double t, decimal px, decimal py, const Vec3 &star, decimal magnitude)
         : t(t), px(px), py(py), star(star), magnitude(magnitude) { }
 
-    decimal t = DECIMAL(0.0);
+    double t = 0.0;
     decimal px = DECIMAL(0.0);
     decimal py = DECIMAL(0.0);
     /// Unit vector to the associated catalog star, celestial frame.
@@ -45,18 +49,20 @@ Vec3 So3Log(const Quaternion &q);
  * controls of its segment: q(t) = C[s] * Exp(lam1 d1) * Exp(lam2 d2) * Exp(lam3 d3), with
  * d_j = Log(C[s+j-1]^-1 C[s+j]) and lam from the cumulative cubic B-spline basis.
  * \p t is clamped to the spline's support.
+ * @param numControls Must be at least 4 (a cubic segment needs four controls). Fewer returns the
+ * first control (or identity when there are none) rather than reading out of bounds.
  */
-Quaternion So3SplineQuery(const Quaternion *controls, int numControls, decimal t0, decimal knotDt,
-                          decimal t);
+Quaternion So3SplineQuery(const Quaternion *controls, int numControls, double t0, double knotDt,
+                          double t);
 
 /**
  * Analytic residual and Jacobian block for one event: the whitened reprojection residual r[2] and
  * its derivative with respect to right-perturbations of the event's four support controls
  * (jacobian[2][12]). The derivative chains the pixel Jacobian, -R(q)[star]x, and the
  * cumulative-B-spline control derivatives via SO(3) right-Jacobians and adjoints.
- * Zeroed when the star is behind the camera.
+ * Zeroed when the star is behind the camera, or when \p numControls is less than 4.
  */
-void So3SplineResidualBlock(const Quaternion *controls, int numControls, decimal t0, decimal knotDt,
+void So3SplineResidualBlock(const Quaternion *controls, int numControls, double t0, double knotDt,
                             const Camera &camera, const SplineEvent &event, decimal invSigma,
                             decimal residual[2], decimal jacobian[2][12]);
 
@@ -85,11 +91,15 @@ public:
 /**
  * Fit the spline to a window of events by dense Gauss-Newton, in place: \p controls is the warm
  * start on entry and the fitted controls on return (the warm start also anchors the ridge prior).
- * The system is tiny (numControls <= 32, 3N unknowns), solved by Cholesky each iteration.
- * @return The number of iterations taken.
+ * The system is tiny, solved by Cholesky each iteration.
+ * @param numControls Must be in [4, kMaxSplineControls]; the fixed-size working arrays are sized
+ * for that bound. Out-of-range values leave \p controls untouched — callers that let users choose
+ * a window/knot ratio must validate before calling (see SmootherConfig::IsValid).
+ * @return The number of iterations taken (zero is legitimate: a non-positive-definite normal
+ * matrix stops the first iteration), or -1 if \p numControls is out of range.
  */
 int FitSo3Spline(const std::vector<SplineEvent> &events, Quaternion *controls, int numControls,
-                 decimal t0, decimal knotDt, const Camera &camera, const SplineFitParams &params);
+                 double t0, double knotDt, const Camera &camera, const SplineFitParams &params);
 
 }  // namespace lost
 

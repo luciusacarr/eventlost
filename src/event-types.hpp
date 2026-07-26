@@ -69,14 +69,35 @@ struct AcceptedEvent {
     decimal magnitude;
 };
 
-/// Convert a timestamp in microseconds to seconds.
+/**
+ * Convert a *duration* in microseconds to seconds as a #decimal.
+ * Correct for differences of timestamps (e.g. a filter's dt), which are small and feed decimal
+ * math directly. Do NOT use it on an absolute timestamp in float mode: a float has ~7 significant
+ * digits, so an absolute time of 30 s already quantizes to ~2 us and an hour-scale sensor clock
+ * to hundreds of us. Use TimestampUsToSeconds for absolute time.
+ */
 constexpr decimal TimestampUsToS(int64_t timestampUs) {
     return timestampUs / DECIMAL(1e6);
 }
 
-/// Convert a duration in seconds to microseconds, rounding to the nearest microsecond.
+/**
+ * Convert an absolute timestamp in microseconds to seconds as a `double`, independent of the
+ * decimal mode. Time is a coordinate whose required resolution (microseconds) is fixed while its
+ * magnitude grows without bound, so it never follows #decimal — the same reasoning that makes
+ * Event::timestampUs an int64_t.
+ */
+constexpr double TimestampUsToSeconds(int64_t timestampUs) {
+    return timestampUs / 1e6;
+}
+
+/// Convert a #decimal duration in seconds to microseconds, rounding to nearest.
 constexpr int64_t SToTimestampUs(decimal seconds) {
     return (int64_t)(seconds * DECIMAL(1e6) + (seconds >= DECIMAL(0.0) ? DECIMAL(0.5) : DECIMAL(-0.5)));
+}
+
+/// Convert an absolute time in seconds (double, see TimestampUsToSeconds) to microseconds.
+constexpr int64_t SecondsToTimestampUs(double seconds) {
+    return (int64_t)(seconds * 1e6 + (seconds >= 0.0 ? 0.5 : -0.5));
 }
 
 }  // namespace lost

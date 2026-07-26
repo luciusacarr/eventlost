@@ -112,6 +112,59 @@ TEST_CASE("Constant-control spline is constant", "[so3-spline]") {
     }
 }
 
+TEST_CASE("Spline entry points refuse control counts they cannot support", "[so3-spline]") {
+    // Regression guard: a cubic segment needs 4 controls, and the fit's working arrays are sized
+    // for kMaxSplineControls. Out-of-range counts must degrade, never index out of bounds.
+    Quaternion q = SplineBaseAttitude();
+    std::vector<Quaternion> controls(kMaxSplineControls + 8, q);
+    Camera camera(DECIMAL(1000.0), 1280, 720);
+
+    SECTION("query with fewer than four controls returns a defined attitude") {
+        for (int n = 0; n < 4; n++) {
+            Quaternion at = So3SplineQuery(controls.data(), n, 0.0, 0.05, 0.5);
+            // Unit quaternion, no out-of-bounds read (ASAN would catch the latter).
+            CHECK((double)(at.real * at.real + at.i * at.i + at.j * at.j + at.k * at.k) ==
+                  Approx(1.0).epsilon(1e-6));
+        }
+    }
+
+    SECTION("residual block with fewer than four controls is zeroed") {
+        SplineEvent event(0.5, DECIMAL(640.0), DECIMAL(360.0),
+                          {DECIMAL(1.0), DECIMAL(0.0), DECIMAL(0.0)}, DECIMAL(4.0));
+        decimal residual[2] = {DECIMAL(1.0), DECIMAL(1.0)};
+        decimal jacobian[2][12];
+        for (int a = 0; a < 2; a++)
+            for (int b = 0; b < 12; b++) jacobian[a][b] = DECIMAL(1.0);
+        So3SplineResidualBlock(controls.data(), 3, 0.0, 0.05, camera, event, DECIMAL(1.0),
+                               residual, jacobian);
+        CHECK((double)residual[0] == 0.0);
+        CHECK((double)residual[1] == 0.0);
+        for (int a = 0; a < 2; a++)
+            for (int b = 0; b < 12; b++) CHECK((double)jacobian[a][b] == 0.0);
+    }
+
+    SECTION("fit refuses out-of-range control counts and leaves controls untouched") {
+        std::vector<SplineEvent> events;
+        for (int k = 0; k < 100; k++) {
+            events.push_back(SplineEvent(0.001 * k, DECIMAL(640.0), DECIMAL(360.0),
+                                         {DECIMAL(1.0), DECIMAL(0.0), DECIMAL(0.0)}, DECIMAL(4.0)));
+        }
+        SplineFitParams params;
+        for (int n : {0, 1, 3, kMaxSplineControls + 1, kMaxSplineControls + 8}) {
+            std::vector<Quaternion> working(controls);
+            // -1 marks rejection; 0 would be ambiguous with a fit that took zero iterations.
+            CHECK(FitSo3Spline(events, working.data(), n, 0.0, 0.05, camera, params) == -1);
+            for (size_t k = 0; k < working.size(); k++) {
+                CHECK((double)working[k].real == (double)controls[k].real);
+            }
+        }
+        // The boundary value itself is accepted (iteration count is data-dependent, so only the
+        // absence of rejection is asserted here).
+        std::vector<Quaternion> working(controls);
+        CHECK(FitSo3Spline(events, working.data(), kMaxSplineControls, 0.0, 0.05, camera, params) >= 0);
+    }
+}
+
 #ifndef LOST_FLOAT_MODE
 TEST_CASE("Analytic residual block matches forward differences", "[so3-spline]") {
     Camera camera = SplineCamera();

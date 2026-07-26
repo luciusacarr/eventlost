@@ -66,8 +66,15 @@ public:
  */
 class MekfTracker {
 public:
+    /**
+     * The tracker is not usable until Init: the camera is a placeholder and the state is the
+     * identity attitude at rest. Members are fully initialized anyway so that a mistaken
+     * pre-Init call returns something defined rather than reading indeterminate storage.
+     */
     explicit MekfTracker(const MekfParams &params)
-        : params(params), camera(DECIMAL(1.0), 1, 1) { }
+        : params(params), camera(DECIMAL(1.0), 1, 1),
+          attitude(DECIMAL(1.0), DECIMAL(0.0), DECIMAL(0.0), DECIMAL(0.0)),
+          accelModel(params.psi > DECIMAL(0.0)) { }
 
     /// (Re)start the filter from a solved initial attitude at \p timestampUs.
     void Init(const InitialAttitude &initial, int64_t timestampUs, const Camera &camera);
@@ -149,7 +156,7 @@ private:
     Quaternion attitude;
     Vec3 angularVelocity = {DECIMAL(0.0), DECIMAL(0.0), DECIMAL(0.0)};
     Vec3 angularAcceleration = {DECIMAL(0.0), DECIMAL(0.0), DECIMAL(0.0)};
-    bool accelModel = false;
+    bool accelModel;
     int64_t timestampUs = 0;
     decimal covariance[36] = {DECIMAL(0.0)};
     decimal covariance9[81] = {DECIMAL(0.0)};

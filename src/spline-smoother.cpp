@@ -4,9 +4,21 @@
 
 #include <algorithm>
 #include <chrono>
+#include <iostream>
 #include <vector>
 
 namespace lost {
+
+int SmootherConfig::NumControls() const {
+    if (!(knotS > 0.0) || !(windowS >= 0.0)) return 0;  // also catches NaN
+    return (int)std::ceil(windowS / knotS) + 4;
+}
+
+bool SmootherConfig::IsValid() const {
+    int numControls = NumControls();
+    return numControls >= 4 && numControls <= kMaxSplineControls && outputDtS > 0.0 &&
+           lagS >= 0.0 && lagS <= windowS;
+}
 
 Quaternion QuaternionSlerp(Quaternion a, Quaternion b, decimal u) {
     decimal dot = a.real * b.real + a.i * b.i + a.j * b.j + a.k * b.k;
@@ -104,22 +116,30 @@ std::vector<TimedAttitude> SmoothOnline(const std::vector<AcceptedEvent> &accept
                                         SmootherStats *stats,
                                         const std::vector<int64_t> &resetsUs,
                                         const Debias *debias) {
+    std::vector<TimedAttitude> out;
+    if (!config.IsValid()) {
+        std::cerr << "Smoother disabled: window " << config.windowS << " s / knot " << config.knotS
+                  << " s needs " << config.NumControls() << " spline controls, but the fit supports "
+                  << kMaxSplineControls << " (and requires lag in [0, window], output-dt > 0)."
+                  << std::endl;
+        return out;
+    }
+
     // The window arithmetic runs in seconds, exactly like the validated driver; events are
-    // converted once here.
+    // converted once here. Time is double regardless of the decimal mode (see SplineEvent).
     std::vector<SplineEvent> events;
     events.reserve(accepted.size());
     for (const AcceptedEvent &e : accepted) {
-        events.push_back(SplineEvent(TimestampUsToS(e.timestampUs), e.position.x, e.position.y,
+        events.push_back(SplineEvent(TimestampUsToSeconds(e.timestampUs), e.position.x, e.position.y,
                                      e.catalogSpatial, e.magnitude));
     }
-    std::vector<decimal> resets;
-    for (int64_t t : resetsUs) resets.push_back(TimestampUsToS(t));
-    decimal seg0 = TimestampUsToS(startUs), seg1 = TimestampUsToS(endUs);
+    std::vector<double> resets;
+    for (int64_t t : resetsUs) resets.push_back(TimestampUsToSeconds(t));
+    double seg0 = TimestampUsToSeconds(startUs), seg1 = TimestampUsToSeconds(endUs);
 
-    const int N = (int)DECIMAL_CEIL(config.windowS / config.knotS) + 4;
-    std::vector<TimedAttitude> out;
+    const int N = config.NumControls();
     Quaternion previousControls[kMaxSplineControls];
-    decimal previousT0 = DECIMAL(0.0);
+    double previousT0 = 0.0;
     bool havePrevious = false;
     long totalIterations = 0;
     int numWindows = 0;
@@ -127,10 +147,10 @@ std::vector<TimedAttitude> SmoothOnline(const std::vector<AcceptedEvent> &accept
     long totalEvents = 0;
     size_t lo = 0, hi = 0;                       // moving event-window pointers (events sorted by t)
     size_t resetIndex = 0;
-    decimal lastReset = DECIMAL(-1e18);          // reacq resets: never smooth across a jump
+    double lastReset = -1e18;          // reacq resets: never smooth across a jump
 
-    for (decimal wend = seg0 + config.windowS; wend <= seg1; wend += config.outputDtS) {
-        decimal w0 = wend - config.windowS, t0 = w0 - config.knotS;
+    for (double wend = seg0 + config.windowS; wend <= seg1; wend += config.outputDtS) {
+        double w0 = wend - config.windowS, t0 = w0 - config.knotS;
         while (resetIndex < resets.size() && resets[resetIndex] <= wend) {
             lastReset = resets[resetIndex];
             resetIndex++;
@@ -150,7 +170,7 @@ std::vector<TimedAttitude> SmoothOnline(const std::vector<AcceptedEvent> &accept
         totalEvents += (long)windowEvents.size();
         if (debias != NULL && debias->calibrated) {  // velocity-scaled magnitude debias (along flow)
             for (SplineEvent &e : windowEvents) {
-                int64_t tUs = SToTimestampUs(e.t);
+                int64_t tUs = SecondsToTimestampUs(e.t);
                 Quaternion q1 = InterpolateTrajectory(trace, tUs);
                 Quaternion q2 = InterpolateTrajectory(trace, tUs + 20000);
                 decimal p1x, p1y, p2x, p2y;
@@ -169,13 +189,13 @@ std::vector<TimedAttitude> SmoothOnline(const std::vector<AcceptedEvent> &accept
         Quaternion controls[kMaxSplineControls];
         if (!havePrevious) {
             for (int k = 0; k < N; k++) {
-                controls[k] = InterpolateTrajectory(trace, SToTimestampUs(t0 + k * config.knotS));
+                controls[k] = InterpolateTrajectory(trace, SecondsToTimestampUs(t0 + k * config.knotS));
             }
             fitParams.iterations = 8;
         } else {
-            decimal previousValidMax = previousT0 + (N - 3) * config.knotS;
+            double previousValidMax = previousT0 + (N - 3) * config.knotS;
             for (int k = 0; k < N; k++) {
-                decimal tk = t0 + k * config.knotS;
+                double tk = t0 + k * config.knotS;
                 if (tk <= previousValidMax) {
                     controls[k] = So3SplineQuery(previousControls, N, previousT0, config.knotS, tk);
                 } else {
@@ -195,8 +215,8 @@ std::vector<TimedAttitude> SmoothOnline(const std::vector<AcceptedEvent> &accept
         for (int k = 0; k < N; k++) previousControls[k] = controls[k];
         previousT0 = t0;
         havePrevious = true;
-        decimal emitT = wend - config.lagS;
-        out.push_back(TimedAttitude(SToTimestampUs(emitT),
+        double emitT = wend - config.lagS;
+        out.push_back(TimedAttitude(SecondsToTimestampUs(emitT),
                                     So3SplineQuery(controls, N, t0, config.knotS, emitT)));
     }
     if (stats != NULL && numWindows > 0) {
